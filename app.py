@@ -1,19 +1,20 @@
 
 from flask import Flask, render_template, request, redirect, url_for, flash
 from datetime import datetime
-from email.message import EmailMessage
+from email.utils import parseaddr
 import csv
 import os
-import smtplib
+import html
+import requests
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "change-this-before-live")
 
-SMTP_SERVER = "smtp.zoho.in"
-SMTP_PORT = 587
-SMTP_EMAIL = os.environ.get("SMTP_EMAIL")
-SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD")
+# Zoho ZeptoMail API
+ZEPTO_API_URL = "https://cpaas.zoho.in/v1.1/email"
+ZEPTO_API_KEY = os.environ.get("ZEPTO_API_KEY")
 
+SENDER_EMAIL = "marketing@tglindustries.com"
 RECEIVE_EMAIL = "marketing@tglindustries.com"
 
 
@@ -67,58 +68,100 @@ def enquiry():
         return redirect(url_for("contact"))
 
     # Save enquiry in CSV
-    new = not os.path.exists("enquiries.csv")
+    try:
+        new = not os.path.exists("enquiries.csv")
 
-    with open("enquiries.csv", "a", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=["date"] + fields)
+        with open("enquiries.csv", "a", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=["date"] + fields)
 
-        if new:
-            w.writeheader()
+            if new:
+                w.writeheader()
 
-        w.writerow({
-            "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            **d
-        })
+            w.writerow({
+                "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                **d
+            })
 
-    # Send enquiry email
+    except Exception:
+        app.logger.exception("ENQUIRY CSV SAVE FAILED")
+
+    # Send enquiry email using ZeptoMail API
     try:
 
-        if not SMTP_EMAIL or not SMTP_PASSWORD:
-            raise ValueError("SMTP settings are missing in Render")
+        if not ZEPTO_API_KEY:
+            raise ValueError("ZEPTO_API_KEY is missing in Render Environment")
 
-        msg = EmailMessage()
+        safe = {
+            k: html.escape(v).replace("\n", "<br>")
+            for k, v in d.items()
+        }
 
-        msg["Subject"] = "New TGL Industries Website Enquiry"
-        msg["From"] = SMTP_EMAIL
-        msg["To"] = RECEIVE_EMAIL
+        payload = {
+            "from": {
+                "address": SENDER_EMAIL,
+                "name": "TGL Industries"
+            },
+            "to": [
+                {
+                    "email_address": {
+                        "address": RECEIVE_EMAIL,
+                        "name": "TGL Industries"
+                    }
+                }
+            ],
+            "subject": "New TGL Industries Website Enquiry",
+            "htmlbody": f"""
+                <html>
+                <body>
+                    <h2>New Website Enquiry - TGL Industries</h2>
+                    <p><b>Customer Name:</b> {safe['name']}</p>
+                    <p><b>Company:</b> {safe['company']}</p>
+                    <p><b>Email:</b> {safe['email']}</p>
+                    <p><b>Phone:</b> {safe['phone']}</p>
+                    <p><b>Project:</b> {safe['project']}</p>
+                    <p><b>Enquiry Details:</b><br>{safe['message']}</p>
+                    <hr>
+                    <p>Received from www.tglindustries.com</p>
+                </body>
+                </html>
+            """
+        }
 
-        if d["email"]:
-            msg["Reply-To"] = d["email"]
+        headers = {
+            "accept": "application/json",
+            "content-type": "application/json",
+            "authorization": "Zoho-enczapikey " + ZEPTO_API_KEY
+        }
 
-        msg.set_content(f"""
-NEW WEBSITE ENQUIRY - TGL INDUSTRIES
-
-Customer Name: {d['name']}
-Company: {d['company']}
-Email: {d['email']}
-Phone: {d['phone']}
-Project: {d['project']}
-
-Enquiry Details:
-{d['message']}
-""")
-
-        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=30) as server:
-            server.starttls()
-            server.login(SMTP_EMAIL, SMTP_PASSWORD)
-            server.send_message(msg)
-
-        app.logger.info("ENQUIRY EMAIL SENT SUCCESSFULLY")
-
-        flash(
-            "Thank you! Your enquiry has been sent successfully.",
-            "success"
+        response = requests.post(
+            ZEPTO_API_URL,
+            json=payload,
+            headers=headers,
+            timeout=30
         )
+
+        if response.ok:
+            app.logger.info(
+                "ZEPTO API SUCCESS: %s",
+                response.text
+            )
+
+            flash(
+                "Thank you! Your enquiry has been sent successfully.",
+                "success"
+            )
+
+        else:
+            app.logger.error(
+                "ZEPTO API ERROR: Status %s, Response: %s",
+                response.status_code,
+                response.text
+            )
+
+            flash(
+                "Enquiry received but email delivery failed. Please contact us.",
+                "error"
+            )
 
     except Exception:
         app.logger.exception("ENQUIRY EMAIL FAILED")
