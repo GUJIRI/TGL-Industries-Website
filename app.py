@@ -11,7 +11,7 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "change-this-before-live")
 
 # Zoho ZeptoMail API
-ZEPTO_API_URL = "https://cpaas.zoho.in/v1.1/email"
+ZEPTO_API_URL = "https://cpaas.zoho.com/v1.1/email"
 ZEPTO_API_KEY = os.environ.get("ZEPTO_API_KEY")
 
 SENDER_EMAIL = "marketing@tglindustries.com"
